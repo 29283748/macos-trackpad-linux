@@ -20,9 +20,9 @@ echo '1c37348cf34cc1ac85c94f41a978ec6a81613f7146bf994c9457137c4a85a249  libinput
 List touchpads using the udev classification.
 
 ```sh
-for path in /sys/class/input/event*; do
-    if udevadm info -q property -p "$path" | grep -qx 'ID_INPUT_TOUCHPAD=1'; then
-        printf '/dev/input/%s  %s\n' "${path##*/}" "$(cat "$path/device/name")"
+for event_dir in /sys/class/input/event*; do
+    if udevadm info -q property -p "$event_dir" | grep -qx 'ID_INPUT_TOUCHPAD=1'; then
+        printf '/dev/input/%s  %s\n' "${event_dir##*/}" "$(cat "$event_dir/device/name")"
     fi
 done
 ```
