@@ -2,6 +2,8 @@
 
 This prototype uses the one-finger pointer curve captured from a built-in macOS trackpad at acceleration index 0.6875. The Python reference and the libinput patch take physical motion, convert it to 400-counts-per-inch units, and apply the 120 Hz timing adjustment. The model assumes zero quartic gain. A comparison against recorded macOS cursor events is still pending.
 
+Run the reference-model tests with `python3 -m unittest discover -s tests -v`. GitHub Actions runs the same tests on pushes and pull requests; these tests characterize the Python model, not its parity with the libinput patch or macOS hardware.
+
 ## Permanent installation for GNOME Wayland
 
 Choose your distribution below, then follow **Activate and verify**. Start in a checkout of this repository. The patch targets libinput 1.31.3. Debian GNOME 51 was verified on an HP EliteBook 840 G7. The Arch commands follow the official x86_64 packaging recipe and still need a live-session test.
