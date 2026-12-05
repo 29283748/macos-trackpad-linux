@@ -1,0 +1,93 @@
+diff --git a/src/evdev-mt-touchpad-gestures.c b/src/evdev-mt-touchpad-gestures.c
+index 03a081c..cf22311 100644
+--- a/src/evdev-mt-touchpad-gestures.c
++++ b/src/evdev-mt-touchpad-gestures.c
+@@ -207,6 +207,48 @@ tp_has_pending_pointer_motion(struct tp_dispatch *tp, usec_t time)
+ 	return !device_float_is_zero(raw);
+ }
+ 
++/* Built-in trackpad profile from macOS build 26B123, acceleration index 0.6875. */
++static double
++macos_curve(double x)
++{
++	const double linear = 62915.0 / 65536;
++	const double quadratic = 54395.0 / 65536;
++	const double cubic = 7864.0 / 65536;
++	const double join = 465306.0 / 65536;
++	const double root_join = 18.0;
++	const double v = fmin(x, join);
++	double y = linear * v + pow(quadratic * v, 2) + pow(cubic * v, 3);
++
++	if (x <= join)
++		return y;
++
++	const double slope = linear + 2 * quadratic * quadratic * join +
++			     3 * pow(cubic, 3) * join * join;
++	y += slope * (fmin(x, root_join) - join);
++	if (x <= root_join)
++		return y;
++
++	return sqrt(y * y + 2 * y * slope * (x - root_join));
++}
++
++static struct normalized_coords
++macos_pointer_delta(struct tp_dispatch *tp, struct device_float_coords raw, usec_t time)
++{
++	const double counts_per_mm = 400.0 / 25.4;
++	const double dx = raw.x * counts_per_mm / tp->device->abs.absinfo_x->resolution;
++	const double dy = raw.y * counts_per_mm / tp->device->abs.absinfo_y->resolution;
++	const double period = 1000000.0 / 120;
++	const uint64_t now = usec_as_uint64_t(time);
++	const uint64_t last = tp->accel.last_pointer_us;
++	const double interval = last && now > last ? now - last : period;
++	tp->accel.last_pointer_us = now;
++
++	double speed = floor(hypot(dx, dy)) * period / fmax(period, interval);
++	speed = fmax(speed, 1.0 / 65536);
++	const double gain = macos_curve(speed * 67 / 400) * (96.0 / 67) / speed;
++	return (struct normalized_coords){ .x = dx * gain, .y = dy * gain };
++}
++
+ static void
+ tp_gesture_post_pointer_motion(struct tp_dispatch *tp, usec_t time)
+ {
+@@ -214,7 +256,10 @@ tp_gesture_post_pointer_motion(struct tp_dispatch *tp, usec_t time)
+ 	struct normalized_coords delta;
+ 
+ 	raw = tp_get_raw_pointer_motion(tp);
+-	delta = tp_filter_motion(tp, &raw, time);
++	if (tp->accel.macos_pointer && !device_float_is_zero(raw))
++		delta = macos_pointer_delta(tp, raw, time);
++	else
++		delta = tp_filter_motion(tp, &raw, time);
+ 
+ 	if (!normalized_is_zero(delta) || !device_float_is_zero(raw)) {
+ 		struct device_float_coords unaccel;
+diff --git a/src/evdev-mt-touchpad.c b/src/evdev-mt-touchpad.c
+index e60ced9..d6d3fb4 100644
+--- a/src/evdev-mt-touchpad.c
++++ b/src/evdev-mt-touchpad.c
+@@ -2994,6 +2994,10 @@ tp_init_accel(struct tp_dispatch *tp, enum libinput_config_accel_profile which)
+ 	if (!filter)
+ 		return false;
+ 
++	const char *name = getenv("MACOS_TRACKPAD_NAME");
++	tp->accel.macos_pointer = which == LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE &&
++				  name && streq(name, libevdev_get_name(device->evdev));
++	tp->accel.last_pointer_us = 0;
+ 	evdev_device_init_pointer_acceleration(tp->device, filter);
+ 
+ 	device->pointer.config.set_profile = tp_accel_config_set_profile;
+diff --git a/src/evdev-mt-touchpad.h b/src/evdev-mt-touchpad.h
+index 7e85baf..79dbad9 100644
+--- a/src/evdev-mt-touchpad.h
++++ b/src/evdev-mt-touchpad.h
+@@ -353,6 +353,8 @@ struct tp_dispatch {
+ 		double x_scale_coeff;
+ 		double y_scale_coeff;
+ 		double xy_scale_coeff;
++		bool macos_pointer;
++		uint64_t last_pointer_us;
+ 	} accel;
+ 
+ 	struct {
